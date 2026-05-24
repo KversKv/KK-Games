@@ -14,4 +14,5 @@ var ctx = canvas.getContext('2d');
 
 var manager = new SceneManager(canvas, ctx, W, H);
 manager.setDPR(DPR);
+manager.safeTop = sysInfo.statusBarHeight || 20;
 manager.push(new MenuScene());

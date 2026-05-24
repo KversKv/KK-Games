@@ -17,7 +17,6 @@ var DIFF_LABELS = [
   { key: 'hell',   label: '地狱' }
 ];
 
-/* ==================== 构造 ==================== */
 function MinesweeperScene() {
   this.diff = 'easy';
   this.mode = 'dig';
@@ -25,39 +24,49 @@ function MinesweeperScene() {
 
 /* ==================== 生命周期 ==================== */
 MinesweeperScene.prototype.onEnter = function() {
+  this._stopped = false;
   this._initLayout();
   this._newGame();
 };
 
 MinesweeperScene.prototype.onExit = function() {
+  this._stopped = true;
   if (this.ti) { clearInterval(this.ti); this.ti = null; }
 };
 
 /* ==================== 布局 ==================== */
 MinesweeperScene.prototype._initLayout = function() {
-  var pad = 20, W = this.W;
+  var safeTop = this.manager ? this.manager.safeTop : 20;
+  var W = this.W, H = this.H, pad = 20;
+
+  var headY = safeTop + 8;
+
+  this.btnBack  = { x: pad, y: headY, w: 38, h: 38 };
+  this.titleCY  = headY + 19;
+
   var dbw = (W - pad * 2 - 4 * 6) / 5;
-
-  this.btnBack  = { x: pad, y: 28, w: 38, h: 38 };
-  this.btnDig   = { x: W - pad - 38 * 2 - 8, y: 28, w: 38, h: 38 };
-  this.btnFlag  = { x: W - pad - 38, y: 28, w: 38, h: 38 };
-
   this.diffBtns = [];
   for (var i = 0; i < DIFF_LABELS.length; i++) {
     this.diffBtns.push({
       key: DIFF_LABELS[i].key,
       label: DIFF_LABELS[i].label,
       x: pad + i * (dbw + 6),
-      y: 84,
+      y: headY + 56,
       w: dbw,
       h: 36
     });
   }
 
-  this.statusY = 134;
+  this.statusY = headY + 106;
   this.statusH = 36;
   this.faceBtn = { x: W / 2 - 18, y: this.statusY, w: 36, h: this.statusH };
-  this.gridBaseY = 184;
+  this.gridBaseY = this.statusY + this.statusH + 14;
+
+  /* 底部右侧模式切换 */
+  var mbW = 54, mbH = 54, mbGap = 10;
+  this.modeBtnY = H - 84;
+  this.btnDig  = { x: W - pad - mbW - mbGap - mbW, y: this.modeBtnY, w: mbW, h: mbH };
+  this.btnFlag = { x: W - pad - mbW,               y: this.modeBtnY, w: mbW, h: mbH };
 };
 
 MinesweeperScene.prototype._calcGrid = function() {
@@ -66,10 +75,10 @@ MinesweeperScene.prototype._calcGrid = function() {
 
   var gap = 2;
   var maxW = this.W - 40;
-  var maxH = this.H - this.gridBaseY - 50;
+  var maxH = this.modeBtnY - this.gridBaseY - 12;
   var sw = Math.floor((maxW - (this.cols - 1) * gap) / this.cols);
   var sh = Math.floor((maxH - (this.rows - 1) * gap) / this.rows);
-  this.cellSz = Math.max(16, Math.min(sw, sh, 36));
+  this.cellSz = Math.max(14, Math.min(sw, sh, 36));
 
   var gw = this.cols * this.cellSz + (this.cols - 1) * gap;
   this.gridX = (this.W - gw) / 2;
@@ -83,7 +92,7 @@ MinesweeperScene.prototype._newGame = function() {
   this.board = [];
   this.state = 'idle';
   this.rev = 0; this.flagCnt = 0; this.timer = 0;
-  this.showOv = false;
+  this.showOv = false; this.ovWon = false;
   if (this.ti) { clearInterval(this.ti); this.ti = null; }
   for (var r = 0; r < this.rows; r++) {
     this.board[r] = [];
@@ -105,8 +114,7 @@ MinesweeperScene.prototype._placeMines = function(sr, sc) {
   for (var r = 0; r < this.rows; r++)
     for (var c = 0; c < this.cols; c++) {
       if (this.board[r][c].m) continue;
-      var n = 0;
-      var nb = this._nbr(r, c);
+      var n = 0, nb = this._nbr(r, c);
       for (var i = 0; i < nb.length; i++) if (this.board[nb[i][0]][nb[i][1]].m) n++;
       this.board[r][c].a = n;
     }
@@ -194,6 +202,7 @@ MinesweeperScene.prototype._lose = function() {
       if (this.board[r][c].m && !this.board[r][c].h) queue.push([r, c]);
   var idx = 0;
   function reveal() {
+    if (self._stopped) return;
     if (idx >= queue.length) { self.showOv = true; self.ovWon = false; return; }
     self.board[queue[idx][0]][queue[idx][1]].rv = true;
     idx++;
@@ -204,10 +213,14 @@ MinesweeperScene.prototype._lose = function() {
 
 /* ==================== 触摸 ==================== */
 MinesweeperScene.prototype.onTouch = function(type, x, y) {
-  /* 覆盖层优先 */
   if (this.showOv) {
-    if (type === 'end' && this.ovBtn && U.hit(x, y, this.ovBtn.x, this.ovBtn.y, this.ovBtn.w, this.ovBtn.h)) {
-      this._newGame();
+    if (type === 'end') {
+      if (this.ovBtn && U.hit(x, y, this.ovBtn.x, this.ovBtn.y, this.ovBtn.w, this.ovBtn.h)) {
+        this._newGame();
+      }
+      if (this.backMenuBtn && U.hit(x, y, this.backMenuBtn.x, this.backMenuBtn.y, this.backMenuBtn.w, this.backMenuBtn.h)) {
+        this.manager.pop();
+      }
     }
     return;
   }
@@ -235,42 +248,47 @@ MinesweeperScene.prototype.onTouch = function(type, x, y) {
     if (this.lt) { clearTimeout(this.lt); this.lt = null; }
     if (this.lpFired) return;
 
-    /* 返回 */
     if (U.hit(x, y, this.btnBack.x, this.btnBack.y, this.btnBack.w, this.btnBack.h)) {
       this.manager.pop(); return;
     }
-    /* 模式切换 */
+
     if (U.hit(x, y, this.btnDig.x, this.btnDig.y, this.btnDig.w, this.btnDig.h)) {
       this.mode = 'dig'; return;
     }
     if (U.hit(x, y, this.btnFlag.x, this.btnFlag.y, this.btnFlag.w, this.btnFlag.h)) {
       this.mode = 'flag'; return;
     }
-    /* 难度 */
+
     for (var i = 0; i < this.diffBtns.length; i++) {
       var b = this.diffBtns[i];
       if (U.hit(x, y, b.x, b.y, b.w, b.h)) {
         this.diff = b.key; this._newGame(); return;
       }
     }
-    /* 表情 */
+
     if (U.hit(x, y, this.faceBtn.x, this.faceBtn.y, this.faceBtn.w, this.faceBtn.h)) {
       this._newGame(); return;
     }
-    /* 格子 */
+
     this._cellAction(x, y, false);
   }
 };
 
+/* 标旗模式下点击数字也触发 chord */
 MinesweeperScene.prototype._cellAction = function(x, y, longPress) {
   var cell = this._cellAt(x, y);
   if (!cell) return;
+  var bc = this.board[cell.r][cell.c];
+
+  if (bc.rv && bc.a > 0) {
+    this._chord(cell.r, cell.c);
+    return;
+  }
+
   if (longPress || this.mode === 'flag') {
     this._flag(cell.r, cell.c);
   } else {
-    var bc = this.board[cell.r][cell.c];
-    if (bc.rv && bc.a > 0) this._chord(cell.r, cell.c);
-    else this._dig(cell.r, cell.c);
+    this._dig(cell.r, cell.c);
   }
 };
 
@@ -293,8 +311,6 @@ MinesweeperScene.prototype.render = function(ctx) {
 
   ctx.fillStyle = T.bg;
   ctx.fillRect(0, 0, W, H);
-
-  /* 环境光效 */
   ctx.fillStyle = U.radGrad(ctx, W * 0.15, 0, W * 0.5, 'rgba(232,185,49,0.05)', 'rgba(232,185,49,0)');
   ctx.fillRect(0, 0, W, H);
 
@@ -302,27 +318,19 @@ MinesweeperScene.prototype.render = function(ctx) {
   this._renderDiff(ctx);
   this._renderStatus(ctx);
   this._renderGrid(ctx);
+  this._renderModeToggle(ctx);
   if (this.showOv) this._renderOv(ctx);
 
-  U.text(ctx, '左键挖掘 · 右键标旗 · 长按标旗', W / 2, H - 20, { size: 11, color: T.muted, align: 'center' });
+  U.text(ctx, '长按标旗 · 点击数字可展开', W / 2, H - 20, { size: 11, color: T.muted, align: 'center' });
 };
 
-/* 顶栏 */
 MinesweeperScene.prototype._renderHeader = function(ctx) {
   U.fillRR(ctx, this.btnBack.x, this.btnBack.y, this.btnBack.w, this.btnBack.h, 6, T.s2);
   U.strokeRR(ctx, this.btnBack.x, this.btnBack.y, this.btnBack.w, this.btnBack.h, 6, 'rgba(255,255,255,0.06)', 1);
   U.text(ctx, '←', this.btnBack.x + 19, this.btnBack.y + 19, { size: 16, align: 'center' });
-
-  U.text(ctx, '扫雷', this.W / 2, 47, { size: 18, weight: '700', align: 'center' });
-
-  U.fillRR(ctx, this.btnDig.x, this.btnDig.y, this.btnDig.w, this.btnDig.h, 6, this.mode === 'dig' ? T.accent : T.s2);
-  U.text(ctx, '⛏', this.btnDig.x + 19, this.btnDig.y + 19, { size: 16, align: 'center', color: this.mode === 'dig' ? '#000' : T.muted });
-
-  U.fillRR(ctx, this.btnFlag.x, this.btnFlag.y, this.btnFlag.w, this.btnFlag.h, 6, this.mode === 'flag' ? T.accent : T.s2);
-  U.text(ctx, '⛳', this.btnFlag.x + 19, this.btnFlag.y + 19, { size: 16, align: 'center', color: this.mode === 'flag' ? '#000' : T.muted });
+  U.text(ctx, '扫雷', this.W / 2, this.titleCY, { size: 18, weight: '700', align: 'center' });
 };
 
-/* 难度栏 */
 MinesweeperScene.prototype._renderDiff = function(ctx) {
   for (var i = 0; i < this.diffBtns.length; i++) {
     var b = this.diffBtns[i];
@@ -337,7 +345,6 @@ MinesweeperScene.prototype._renderDiff = function(ctx) {
   }
 };
 
-/* 状态栏 */
 MinesweeperScene.prototype._renderStatus = function(ctx) {
   var sy = this.statusY, sh = this.statusH, W = this.W;
   U.fillRR(ctx, 20, sy, W - 40, sh, 6, T.s1);
@@ -354,12 +361,10 @@ MinesweeperScene.prototype._renderStatus = function(ctx) {
   U.text(ctx, String(this.timer + 1000).slice(1), W - 36, sy + sh / 2, { size: 20, weight: '500', color: T.accent, align: 'right' });
 };
 
-/* 网格 */
 MinesweeperScene.prototype._renderGrid = function(ctx) {
   var sz = this.cellSz, gap = 2;
   var ox = this.gridX, oy = this.gridBaseY;
 
-  /* 网格背景 */
   U.fillRR(ctx, ox - 10, oy - 10, this.gridW + 20, this.gridH + 20, 12, T.s1);
   U.strokeRR(ctx, ox - 10, oy - 10, this.gridW + 20, this.gridH + 20, 12, 'rgba(255,255,255,0.05)', 1);
 
@@ -372,8 +377,7 @@ MinesweeperScene.prototype._renderGrid = function(ctx) {
       if (cell.rv) {
         U.fillRR(ctx, x, y, sz, sz, 3, 'rgba(255,255,255,0.025)');
         if (cell.m) {
-          var mc = cell.h ? 'rgba(239,68,68,0.45)' : 'rgba(239,68,68,0.18)';
-          U.fillRR(ctx, x, y, sz, sz, 3, mc);
+          U.fillRR(ctx, x, y, sz, sz, 3, cell.h ? 'rgba(239,68,68,0.45)' : 'rgba(239,68,68,0.18)');
           U.text(ctx, '💣', x + sz / 2, y + sz / 2, { size: sz * 0.45, align: 'center' });
         } else if (cell.a > 0) {
           U.text(ctx, String(cell.a), x + sz / 2, y + sz / 2, {
@@ -392,7 +396,24 @@ MinesweeperScene.prototype._renderGrid = function(ctx) {
   }
 };
 
-/* 覆盖层 */
+/* 底部右侧模式切换 */
+MinesweeperScene.prototype._renderModeToggle = function(ctx) {
+  var dw = this.btnDig.w, dh = this.btnDig.h;
+
+  var dx = this.btnDig.x, dy = this.btnDig.y;
+  var digOn = this.mode === 'dig';
+  U.fillRR(ctx, dx, dy, dw, dh, 14, digOn ? T.accent : T.s2);
+  if (!digOn) U.strokeRR(ctx, dx, dy, dw, dh, 14, 'rgba(255,255,255,0.06)', 1);
+  U.text(ctx, '⛏', dx + dw / 2, dy + dh / 2, { size: 24, align: 'center', color: digOn ? '#000' : T.muted });
+
+  var fx = this.btnFlag.x, fy = this.btnFlag.y;
+  var flagOn = this.mode === 'flag';
+  U.fillRR(ctx, fx, fy, dw, dh, 14, flagOn ? T.accent : T.s2);
+  if (!flagOn) U.strokeRR(ctx, fx, fy, dw, dh, 14, 'rgba(255,255,255,0.06)', 1);
+  U.text(ctx, '⛳', fx + dw / 2, fy + dh / 2, { size: 24, align: 'center', color: flagOn ? '#000' : T.muted });
+};
+
+/* 结算覆盖层（含返回主菜单） */
 MinesweeperScene.prototype._renderOv = function(ctx) {
   var ox = this.gridX - 10;
   var oy = this.gridBaseY - 10;
@@ -404,18 +425,23 @@ MinesweeperScene.prototype._renderOv = function(ctx) {
   ctx.fill();
 
   var cy = oy + oh / 2;
+  var W = this.W;
 
-  U.text(ctx, this.ovWon ? '🎉' : '💥', this.W / 2, cy - 52, { size: 46, align: 'center' });
-  U.text(ctx, this.ovWon ? '恭喜获胜！' : '踩到地雷了', this.W / 2, cy - 6, { size: 22, weight: '700', align: 'center' });
+  U.text(ctx, this.ovWon ? '🎉' : '💥', W / 2, cy - 52, { size: 46, align: 'center' });
+  U.text(ctx, this.ovWon ? '恭喜获胜！' : '踩到地雷了', W / 2, cy - 6, { size: 22, weight: '700', align: 'center' });
   var sub = '用时 ' + this.timer + ' 秒 · ' + (this.ovWon ? '完美扫雷' : '再接再厉');
-  U.text(ctx, sub, this.W / 2, cy + 20, { size: 12, color: T.muted, align: 'center' });
+  U.text(ctx, sub, W / 2, cy + 20, { size: 12, color: T.muted, align: 'center' });
 
   var bw = 130, bh = 42;
-  var bx = this.W / 2 - bw / 2;
+  var bx = W / 2 - bw / 2;
   var by = cy + 44;
   U.fillRR(ctx, bx, by, bw, bh, 6, T.accent);
-  U.text(ctx, '再来一局', this.W / 2, by + bh / 2, { size: 13, weight: '500', color: '#000', align: 'center' });
+  U.text(ctx, '再来一局', W / 2, by + bh / 2, { size: 13, weight: '500', color: '#000', align: 'center' });
   this.ovBtn = { x: bx, y: by, w: bw, h: bh };
+
+  var linkY = by + bh + 18;
+  U.text(ctx, '← 返回主菜单', W / 2, linkY, { size: 12, color: T.muted, align: 'center' });
+  this.backMenuBtn = { x: W / 2 - 70, y: linkY - 12, w: 140, h: 24 };
 };
 
 module.exports = MinesweeperScene;
