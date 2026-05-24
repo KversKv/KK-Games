@@ -1,0 +1,14 @@
+
+{
+  "description": "小游戏合集",
+  "setting": {
+    "urlCheck": true,
+    "es6": true,
+    "postcss": true,
+    "minified": true
+  },
+  "compileType": "game",
+  "appid": "wx357fb262346ae008",
+  "projectname": "mini-games",
+  "condition": {}
+}
